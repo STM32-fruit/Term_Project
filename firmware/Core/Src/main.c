@@ -70,6 +70,8 @@
 ADC_HandleTypeDef hadc1;
 DMA_HandleTypeDef hdma_adc1;
 
+IWDG_HandleTypeDef hiwdg;
+
 TIM_HandleTypeDef htim1;
 TIM_HandleTypeDef htim3;
 
@@ -95,6 +97,7 @@ static void MX_USART2_UART_Init(void);
 static void MX_ADC1_Init(void);
 static void MX_TIM3_Init(void);
 static void MX_TIM1_Init(void);
+static void MX_IWDG_Init(void);
 /* USER CODE BEGIN PFP */
 void uart_print(const char *fmt, ...);
 static void boot_cause(void);
@@ -108,6 +111,7 @@ static void switch_mode(uint8_t m, uint32_t now);
 static void update_input(uint32_t now);
 static void show(void);
 static void fan_update(void);
+static void freeze(void);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -149,6 +153,7 @@ int main(void)
   MX_ADC1_Init();
   MX_TIM3_Init();
   MX_TIM1_Init();
+  MX_IWDG_Init();
   /* USER CODE BEGIN 2 */
   boot_cause();
   HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);   /* PA8 */
@@ -170,30 +175,31 @@ int main(void)
     /* USER CODE BEGIN 3 */
   uint32_t now = HAL_GetTick();
 
-  int ev = read_button(now);
-  if (ev == BTN_SHORT) {
+int ev = read_button(now);
+if (ev == BTN_SHORT) {
     switch_mode((mode == MODE_SENSOR) ? MODE_AD2 : MODE_SENSOR, now);
-  } else if (ev == BTN_LONG) {
-    uart_print("B1 long press (IWDG test comes in STEP 10)\r\n");
-  }
+} else if (ev == BTN_LONG) {
+    freeze();                   /* 리프레시를 멈춰 IWDG 리셋을 시험 */
+}
 
-  if (now - t_ctrl >= 100) {
+if (now - t_ctrl >= 100) {
     t_ctrl += 100;
     update_input(now);
     fan_update();               /* 상승분 -> 동작/정지, LD2 주기, 듀티 */
     set_mon(temp_x10);
-  }
+    HAL_IWDG_Refresh(&hiwdg);   /* 1초 안에 계속 호출해야 함 */
+}
 
 /* LD2: 주기의 절반마다 토글 (주기 = 팬 속도 대신) */
-  if (now - t_led >= blink_ms / 2) {
+if (now - t_led >= blink_ms / 2) {
     t_led = now;
     HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-  }
+}
 
-  if (now - t_print >= (mode == MODE_AD2 ? 200u : 500u)) {
+if (now - t_print >= (mode == MODE_AD2 ? 200u : 500u)) {
     t_print = now;
     show();
-  }
+}
   }
   
 
@@ -213,10 +219,11 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_LSI|RCC_OSCILLATORTYPE_HSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_BYPASS;
   RCC_OscInitStruct.HSEPredivValue = RCC_HSE_PREDIV_DIV1;
   RCC_OscInitStruct.HSIState = RCC_HSI_ON;
+  RCC_OscInitStruct.LSIState = RCC_LSI_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
   RCC_OscInitStruct.PLL.PLLMUL = RCC_PLL_MUL9;
@@ -299,6 +306,34 @@ static void MX_ADC1_Init(void)
   /* USER CODE BEGIN ADC1_Init 2 */
 
   /* USER CODE END ADC1_Init 2 */
+
+}
+
+/**
+  * @brief IWDG Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_IWDG_Init(void)
+{
+
+  /* USER CODE BEGIN IWDG_Init 0 */
+
+  /* USER CODE END IWDG_Init 0 */
+
+  /* USER CODE BEGIN IWDG_Init 1 */
+
+  /* USER CODE END IWDG_Init 1 */
+  hiwdg.Instance = IWDG;
+  hiwdg.Init.Prescaler = IWDG_PRESCALER_32;
+  hiwdg.Init.Reload = 1249;
+  if (HAL_IWDG_Init(&hiwdg) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN IWDG_Init 2 */
+
+  /* USER CODE END IWDG_Init 2 */
 
 }
 
@@ -709,6 +744,14 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
     if (htim->Instance == TIM3) {
         HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_1);   /* 1ms마다 토글 */
     }
+}
+
+static void freeze(void)
+{
+    uart_print("FREEZE! waiting IWDG...\r\n");
+    __disable_irq();
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_SET);   /* 측정 시작 표시 */
+    while (1) { }
 }
 /* USER CODE END 4 */
 
