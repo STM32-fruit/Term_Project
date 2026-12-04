@@ -41,6 +41,8 @@
 #define BUF_LEN  (NCH * NSMP)
 #define CH_IN0   0
 #define CH_CHIP  1
+
+#define PWM_ARR1 3600
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -52,6 +54,7 @@
 ADC_HandleTypeDef hadc1;
 DMA_HandleTypeDef hdma_adc1;
 
+TIM_HandleTypeDef htim1;
 TIM_HandleTypeDef htim3;
 
 UART_HandleTypeDef huart2;
@@ -68,12 +71,16 @@ static void MX_DMA_Init(void);
 static void MX_USART2_UART_Init(void);
 static void MX_ADC1_Init(void);
 static void MX_TIM3_Init(void);
+static void MX_TIM1_Init(void);
+
 /* USER CODE BEGIN PFP */
 void uart_print(const char *fmt, ...);
 static void boot_cause(void);
 static void adc_avg(uint32_t avg[NCH]);
 static int32_t chip_temp(uint32_t raw);
 static int32_t ad2_temp(uint32_t raw);
+static void set_duty(uint32_t pct);
+static void set_mon(int32_t t_x10);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -114,12 +121,17 @@ int main(void)
   MX_USART2_UART_Init();
   MX_ADC1_Init();
   MX_TIM3_Init();
+  MX_TIM1_Init();
 
   /* USER CODE BEGIN 2 */
   boot_cause();
+  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);   /* PA8 */
+  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);   /* PA9 */
+  set_duty(0);
+  set_mon(0);
   HAL_ADCEx_Calibration_Start(&hadc1);
   HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_buf, BUF_LEN);
-  HAL_TIM_Base_Start_IT(&htim3);   /* 1kHz 트리거 */
+  HAL_TIM_Base_Start_IT(&htim3);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -135,9 +147,10 @@ int main(void)
     adc_avg(avg);
     int32_t t_in   = ad2_temp(avg[CH_IN0]);
     int32_t t_chip = chip_temp(avg[CH_CHIP]);
-    uart_print("ADC0=%lu Tin=%ld.%ldC | ADC16=%lu Tchip=%ld.%ldC\r\n",
-               (unsigned long)avg[CH_IN0], T_INT(t_in), T_DEC(t_in),
-               (unsigned long)avg[CH_CHIP], T_INT(t_chip), T_DEC(t_chip));
+    set_duty((uint32_t)(t_in / 10));     /* 0~100C -> 0~100% (시험용) */
+    set_mon(t_in);
+    uart_print("Tin=%ld.%ldC Tchip=%ld.%ldC DUTY=%ld%%\r\n",
+               T_INT(t_in), T_DEC(t_in), T_INT(t_chip), T_DEC(t_chip), (long)(t_in / 10));
     HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
   }
   }
@@ -245,6 +258,85 @@ static void MX_ADC1_Init(void)
   /* USER CODE BEGIN ADC1_Init 2 */
 
   /* USER CODE END ADC1_Init 2 */
+
+}
+
+/**
+  * @brief TIM1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM1_Init(void)
+{
+
+  /* USER CODE BEGIN TIM1_Init 0 */
+
+  /* USER CODE END TIM1_Init 0 */
+
+  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+  TIM_OC_InitTypeDef sConfigOC = {0};
+  TIM_BreakDeadTimeConfigTypeDef sBreakDeadTimeConfig = {0};
+
+  /* USER CODE BEGIN TIM1_Init 1 */
+
+  /* USER CODE END TIM1_Init 1 */
+  htim1.Instance = TIM1;
+  htim1.Init.Prescaler = 0;
+  htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim1.Init.Period = 3599;
+  htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim1.Init.RepetitionCounter = 0;
+  htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;
+  if (HAL_TIM_Base_Init(&htim1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+  if (HAL_TIM_ConfigClockSource(&htim1, &sClockSourceConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_TIM_PWM_Init(&htim1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim1, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sConfigOC.OCMode = TIM_OCMODE_PWM1;
+  sConfigOC.Pulse = 0;
+  sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
+  sConfigOC.OCNPolarity = TIM_OCNPOLARITY_HIGH;
+  sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
+  sConfigOC.OCIdleState = TIM_OCIDLESTATE_RESET;
+  sConfigOC.OCNIdleState = TIM_OCNIDLESTATE_RESET;
+  if (HAL_TIM_PWM_ConfigChannel(&htim1, &sConfigOC, TIM_CHANNEL_1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_TIM_PWM_ConfigChannel(&htim1, &sConfigOC, TIM_CHANNEL_2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sBreakDeadTimeConfig.OffStateRunMode = TIM_OSSR_DISABLE;
+  sBreakDeadTimeConfig.OffStateIDLEMode = TIM_OSSI_DISABLE;
+  sBreakDeadTimeConfig.LockLevel = TIM_LOCKLEVEL_OFF;
+  sBreakDeadTimeConfig.DeadTime = 0;
+  sBreakDeadTimeConfig.BreakState = TIM_BREAK_DISABLE;
+  sBreakDeadTimeConfig.BreakPolarity = TIM_BREAKPOLARITY_HIGH;
+  sBreakDeadTimeConfig.AutomaticOutput = TIM_AUTOMATICOUTPUT_DISABLE;
+  if (HAL_TIMEx_ConfigBreakDeadTime(&htim1, &sBreakDeadTimeConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM1_Init 2 */
+
+  /* USER CODE END TIM1_Init 2 */
+  HAL_TIM_MspPostInit(&htim1);
 
 }
 
@@ -444,6 +536,20 @@ static int32_t chip_temp(uint32_t raw)
 static int32_t ad2_temp(uint32_t raw)
 {
     return (int32_t)(raw * 1000UL / 4095UL);
+}
+
+static void set_duty(uint32_t pct)
+{
+    if (pct > 100) { pct = 100; }
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, pct * (PWM_ARR1 / 100));
+}
+
+/* 모니터 출력: 0~100C -> 듀티 0~100% (RC 필터 후 0.033V/C) */
+static void set_mon(int32_t t_x10)
+{
+    if (t_x10 < 0)    { t_x10 = 0; }
+    if (t_x10 > 1000) { t_x10 = 1000; }
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, (uint32_t)t_x10 * PWM_ARR1 / 1000);
 }
 
 void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef *hadc)
