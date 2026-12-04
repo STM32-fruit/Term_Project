@@ -43,6 +43,14 @@
 #define CH_CHIP  1
 
 #define PWM_ARR1 3600
+
+#define MODE_SENSOR  0
+#define MODE_AD2     1
+#define AD2_REF      300      /* AD2 입력 기준 온도 30.0C (x10) */
+#define BASE_DELAY   1500     /* 센서 모드: 이 시간 뒤 온도를 기준으로 (ms) */
+#define BTN_NONE     0
+#define BTN_SHORT    1
+#define BTN_LONG     2
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -61,7 +69,12 @@ UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
 volatile uint16_t adc_buf[BUF_LEN];
-static uint32_t t_print;
+static uint8_t  mode = MODE_SENSOR;
+static uint32_t mode_t0;
+static uint32_t raw_val;
+static int32_t  temp_x10, vin_mv, base_t, rise;
+static uint8_t  base_ok;
+static uint32_t t_ctrl, t_print;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -72,7 +85,6 @@ static void MX_USART2_UART_Init(void);
 static void MX_ADC1_Init(void);
 static void MX_TIM3_Init(void);
 static void MX_TIM1_Init(void);
-
 /* USER CODE BEGIN PFP */
 void uart_print(const char *fmt, ...);
 static void boot_cause(void);
@@ -81,6 +93,10 @@ static int32_t chip_temp(uint32_t raw);
 static int32_t ad2_temp(uint32_t raw);
 static void set_duty(uint32_t pct);
 static void set_mon(int32_t t_x10);
+static int read_button(uint32_t now);
+static void switch_mode(uint8_t m, uint32_t now);
+static void update_input(uint32_t now);
+static void show(void);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -122,7 +138,6 @@ int main(void)
   MX_ADC1_Init();
   MX_TIM3_Init();
   MX_TIM1_Init();
-
   /* USER CODE BEGIN 2 */
   boot_cause();
   HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);   /* PA8 */
@@ -132,6 +147,7 @@ int main(void)
   HAL_ADCEx_Calibration_Start(&hadc1);
   HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_buf, BUF_LEN);
   HAL_TIM_Base_Start_IT(&htim3);
+  uart_print("MODE: TEMP SENSOR (B1 short press = switch)\r\n");
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -141,16 +157,24 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-  if (HAL_GetTick() - t_print >= 500) {
-    t_print += 500;
-    uint32_t avg[NCH];
-    adc_avg(avg);
-    int32_t t_in   = ad2_temp(avg[CH_IN0]);
-    int32_t t_chip = chip_temp(avg[CH_CHIP]);
-    set_duty((uint32_t)(t_in / 10));     /* 0~100C -> 0~100% (시험용) */
-    set_mon(t_in);
-    uart_print("Tin=%ld.%ldC Tchip=%ld.%ldC DUTY=%ld%%\r\n",
-               T_INT(t_in), T_DEC(t_in), T_INT(t_chip), T_DEC(t_chip), (long)(t_in / 10));
+  uint32_t now = HAL_GetTick();
+
+  int ev = read_button(now);
+  if (ev == BTN_SHORT) {
+    switch_mode((mode == MODE_SENSOR) ? MODE_AD2 : MODE_SENSOR, now);
+  } else if (ev == BTN_LONG) {
+    uart_print("B1 long press (IWDG test comes in STEP 10)\r\n");
+  }
+
+  if (now - t_ctrl >= 100) {
+    t_ctrl += 100;
+    update_input(now);
+    set_mon(temp_x10);          /* 선택된 입력의 온도를 PA9로 출력 */
+  }
+
+  if (now - t_print >= (mode == MODE_AD2 ? 200u : 500u)) {
+    t_print = now;
+    show();
     HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
   }
   }
@@ -460,7 +484,7 @@ static void MX_GPIO_Init(void)
 
   /*Configure GPIO pin : B1_Pin */
   GPIO_InitStruct.Pin = B1_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(B1_GPIO_Port, &GPIO_InitStruct);
 
@@ -477,10 +501,6 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
-
-  /* EXTI interrupt init*/
-  HAL_NVIC_SetPriority(EXTI15_10_IRQn, 0, 0);
-  HAL_NVIC_EnableIRQ(EXTI15_10_IRQn);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 
@@ -550,6 +570,88 @@ static void set_mon(int32_t t_x10)
     if (t_x10 < 0)    { t_x10 = 0; }
     if (t_x10 > 1000) { t_x10 = 1000; }
     __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, (uint32_t)t_x10 * PWM_ARR1 / 1000);
+}
+
+static int read_button(uint32_t now)
+{
+    static uint8_t last, stable, long_sent;
+    static uint32_t t_change, t_press;
+
+    uint8_t s = (HAL_GPIO_ReadPin(B1_GPIO_Port, B1_Pin) == GPIO_PIN_RESET) ? 1 : 0;
+    if (s != last) { last = s; t_change = now; }
+
+    if ((now - t_change) >= 30 && s != stable) {
+        stable = s;
+        if (stable) {
+            t_press = now;
+            long_sent = 0;
+        } else if (!long_sent) {
+            return BTN_SHORT;
+        }
+    }
+    if (stable && !long_sent && (now - t_press) >= 3000) {
+        long_sent = 1;
+        return BTN_LONG;
+    }
+    return BTN_NONE;
+}
+
+static void switch_mode(uint8_t m, uint32_t now)
+{
+    mode = m;
+    mode_t0 = now;
+    base_ok = 0;
+    base_t = 0;
+    rise = 0;
+    uart_print("MODE -> %s\r\n", (m == MODE_AD2) ? "AD2 INPUT" : "TEMP SENSOR");
+}
+
+/* 선택된 입력 채널만 읽는다. 선택되지 않은 채널 값은 쓰지 않는다. */
+static void update_input(uint32_t now)
+{
+    uint32_t avg[NCH];
+    adc_avg(avg);
+
+    if (mode == MODE_AD2) {
+        raw_val  = avg[CH_IN0];
+        temp_x10 = ad2_temp(raw_val);
+        vin_mv   = (int32_t)(raw_val * 3300UL / 4095UL);
+        base_ok  = 1;
+        rise     = temp_x10 - AD2_REF;
+    } else {
+        raw_val  = avg[CH_CHIP];
+        temp_x10 = chip_temp(raw_val);
+        vin_mv   = 0;
+        if (!base_ok && (now - mode_t0) >= BASE_DELAY) {
+            base_t  = temp_x10;
+            base_ok = 1;
+        }
+        rise = base_ok ? (temp_x10 - base_t) : 0;
+    }
+}
+
+static void show(void)
+{
+    int32_t ra = (rise < 0) ? -rise : rise;
+    char sg = (rise < 0) ? '-' : '+';
+    int32_t m = temp_x10;
+    if (m < 0)    { m = 0; }
+    if (m > 1000) { m = 1000; }
+    int32_t mon_mv = m * 33 / 10;      /* PA9 RC 노드 예상 전압 */
+
+    if (mode == MODE_AD2) {
+        uart_print("[AD2 INPUT] Vin=%ld.%03ldV ADC0=%lu T=%ld.%ldC RISE=%c%ld.%ldC",
+                   (long)(vin_mv / 1000), (long)(vin_mv % 1000), (unsigned long)raw_val,
+                   T_INT(temp_x10), T_DEC(temp_x10), sg, T_INT(ra), T_DEC(ra));
+    } else {
+        char b[16];
+        if (base_ok) { snprintf(b, sizeof(b), "%ld.%ldC", T_INT(base_t), T_DEC(base_t)); }
+        else         { snprintf(b, sizeof(b), "wait"); }
+        uart_print("[TEMP SENSOR] Tchip=%ld.%ldC ADC16=%lu BASE=%s RISE=%c%ld.%ldC",
+                   T_INT(temp_x10), T_DEC(temp_x10), (unsigned long)raw_val, b,
+                   sg, T_INT(ra), T_DEC(ra));
+    }
+    uart_print(" MONV=%ld.%03ldV\r\n", (long)(mon_mv / 1000), (long)(mon_mv % 1000));
 }
 
 void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef *hadc)
