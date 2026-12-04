@@ -51,6 +51,14 @@
 #define BTN_NONE     0
 #define BTN_SHORT    1
 #define BTN_LONG     2
+
+#define RISE_ON      20       /* +2.0C 이상이면 동작 */
+#define RISE_OFF     10       /* +1.0C 이하이면 정지 */
+#define RISE_FULL    100      /* +10.0C 에서 최대 */
+#define PERIOD_IDLE  2000     /* LD2 주기 (ms) */
+#define PERIOD_SLOW  1000
+#define PERIOD_FAST  100
+#define DUTY_MIN     20
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -74,7 +82,9 @@ static uint32_t mode_t0;
 static uint32_t raw_val;
 static int32_t  temp_x10, vin_mv, base_t, rise;
 static uint8_t  base_ok;
-static uint32_t t_ctrl, t_print;
+static uint8_t  fan_on;
+static uint32_t duty, blink_ms = PERIOD_IDLE;
+static uint32_t t_ctrl, t_print, t_led;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -97,6 +107,7 @@ static int read_button(uint32_t now);
 static void switch_mode(uint8_t m, uint32_t now);
 static void update_input(uint32_t now);
 static void show(void);
+static void fan_update(void);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -169,13 +180,19 @@ int main(void)
   if (now - t_ctrl >= 100) {
     t_ctrl += 100;
     update_input(now);
-    set_mon(temp_x10);          /* 선택된 입력의 온도를 PA9로 출력 */
+    fan_update();               /* 상승분 -> 동작/정지, LD2 주기, 듀티 */
+    set_mon(temp_x10);
+  }
+
+/* LD2: 주기의 절반마다 토글 (주기 = 팬 속도 대신) */
+  if (now - t_led >= blink_ms / 2) {
+    t_led = now;
+    HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
   }
 
   if (now - t_print >= (mode == MODE_AD2 ? 200u : 500u)) {
     t_print = now;
     show();
-    HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
   }
   }
   
@@ -602,7 +619,7 @@ static void switch_mode(uint8_t m, uint32_t now)
     mode_t0 = now;
     base_ok = 0;
     base_t = 0;
-    rise = 0;
+    rise = 0; fan_on = 0;
     uart_print("MODE -> %s\r\n", (m == MODE_AD2) ? "AD2 INPUT" : "TEMP SENSOR");
 }
 
@@ -630,6 +647,25 @@ static void update_input(uint32_t now)
     }
 }
 
+static void fan_update(void)
+{
+    if (!fan_on && rise >= RISE_ON)  { fan_on = 1; }
+    if ( fan_on && rise <= RISE_OFF) { fan_on = 0; }
+
+    if (fan_on) {
+        int32_t r = rise;
+        if (r < RISE_ON)   { r = RISE_ON; }
+        if (r > RISE_FULL) { r = RISE_FULL; }
+        int32_t span = RISE_FULL - RISE_ON;
+        blink_ms = (uint32_t)(PERIOD_SLOW - ((PERIOD_SLOW - PERIOD_FAST) * (r - RISE_ON)) / span);
+        duty     = (uint32_t)(DUTY_MIN + ((100 - DUTY_MIN) * (r - RISE_ON)) / span);
+    } else {
+        blink_ms = PERIOD_IDLE;
+        duty = 0;
+    }
+    set_duty(duty);
+}
+
 static void show(void)
 {
     int32_t ra = (rise < 0) ? -rise : rise;
@@ -651,7 +687,9 @@ static void show(void)
                    T_INT(temp_x10), T_DEC(temp_x10), (unsigned long)raw_val, b,
                    sg, T_INT(ra), T_DEC(ra));
     }
-    uart_print(" MONV=%ld.%03ldV\r\n", (long)(mon_mv / 1000), (long)(mon_mv % 1000));
+    uart_print(" FAN=%s DUTY=%lu%% LD2=%lums MONV=%ld.%03ldV\r\n",
+               fan_on ? "ON " : "OFF", (unsigned long)duty, (unsigned long)blink_ms,
+               (long)(mon_mv / 1000), (long)(mon_mv % 1000));
 }
 
 void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef *hadc)
