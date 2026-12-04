@@ -43,7 +43,7 @@
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-
+static uint32_t t_led;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -98,6 +98,10 @@ int main(void)
   while (1)
   {
     /* USER CODE END WHILE */
+    if (HAL_GetTick() - t_led >= 500) {
+        t_led += 500;
+        HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+    }
 
     /* USER CODE BEGIN 3 */
   }
