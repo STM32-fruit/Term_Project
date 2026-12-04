@@ -21,7 +21,9 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include <stdio.h>
+#include <stdarg.h>
+#include <string.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -43,7 +45,7 @@
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-static uint32_t t_led;
+static uint32_t t_print, cnt;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -51,7 +53,8 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_USART2_UART_Init(void);
 /* USER CODE BEGIN PFP */
-
+void uart_print(const char *fmt, ...);
+static void boot_cause(void);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -90,7 +93,7 @@ int main(void)
   MX_GPIO_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
-
+  boot_cause();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -98,13 +101,16 @@ int main(void)
   while (1)
   {
     /* USER CODE END WHILE */
-    if (HAL_GetTick() - t_led >= 500) {
-        t_led += 500;
-        HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-    }
 
     /* USER CODE BEGIN 3 */
+    if (HAL_GetTick() - t_print >= 500) {
+    t_print += 500;
+    uart_print("alive %lu\r\n", (unsigned long)cnt++);
+    HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+    }
   }
+  
+
   /* USER CODE END 3 */
 }
 
@@ -224,7 +230,29 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+void uart_print(const char *fmt, ...)
+{
+    char buf[160];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n > 0) {
+        if (n > (int)sizeof(buf) - 1) { n = (int)sizeof(buf) - 1; }
+        HAL_UART_Transmit(&huart2, (uint8_t *)buf, (uint16_t)n, 100);
+    }
+}
 
+static void boot_cause(void)
+{
+    const char *why;
+    if (__HAL_RCC_GET_FLAG(RCC_FLAG_IWDGRST))      { why = "IWDG RESET (watchdog)"; }
+    else if (__HAL_RCC_GET_FLAG(RCC_FLAG_PORRST))  { why = "POWER-ON"; }
+    else if (__HAL_RCC_GET_FLAG(RCC_FLAG_PINRST))  { why = "PIN RESET (B2 button)"; }
+    else                                            { why = "OTHER"; }
+    uart_print("\r\n=== BOOT: %s ===\r\n", why);
+    __HAL_RCC_CLEAR_RESET_FLAGS();
+}
 /* USER CODE END 4 */
 
 /**
