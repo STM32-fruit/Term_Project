@@ -35,6 +35,11 @@
 /* USER CODE BEGIN PD */
 #define T_INT(v)  ((long)((v) / 10))
 #define T_DEC(v)  ((long)((((v) < 0) ? -(v) : (v)) % 10))
+
+#define NCH      1
+#define NSMP     100
+#define BUF_LEN  (NCH * NSMP)
+#define CH_CHIP  0
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -49,8 +54,8 @@ DMA_HandleTypeDef hdma_adc1;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
+volatile uint16_t adc_buf[BUF_LEN];
 static uint32_t t_print;
-static uint8_t  adc_cal;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -62,7 +67,7 @@ static void MX_ADC1_Init(void);
 /* USER CODE BEGIN PFP */
 void uart_print(const char *fmt, ...);
 static void boot_cause(void);
-static uint16_t adc_read_chip(void);
+static void adc_avg(uint32_t avg[NCH]);
 static int32_t chip_temp(uint32_t raw);
 /* USER CODE END PFP */
 
@@ -105,6 +110,8 @@ int main(void)
   MX_ADC1_Init();
   /* USER CODE BEGIN 2 */
   boot_cause();
+  HAL_ADCEx_Calibration_Start(&hadc1);
+  HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_buf, BUF_LEN);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -114,11 +121,12 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-   if (HAL_GetTick() - t_print >= 500) {
+  if (HAL_GetTick() - t_print >= 500) {
     t_print += 500;
-    uint16_t raw = adc_read_chip();
-    int32_t t = chip_temp(raw);
-    uart_print("ADC16=%u Tchip=%ld.%ldC\r\n", raw, T_INT(t), T_DEC(t));
+    uint32_t avg[NCH];
+    adc_avg(avg);
+    int32_t t = chip_temp(avg[CH_CHIP]);
+    uart_print("ADC16avg=%lu Tchip=%ld.%ldC\r\n", (unsigned long)avg[CH_CHIP], T_INT(t), T_DEC(t));
     HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
   }
   }
@@ -347,17 +355,17 @@ static void boot_cause(void)
     __HAL_RCC_CLEAR_RESET_FLAGS();
 }
 
-static uint16_t adc_read_chip(void)
+static void adc_avg(uint32_t avg[NCH])
 {
-    if (!adc_cal) {
-        HAL_ADCEx_Calibration_Start(&hadc1);
-        adc_cal = 1;
+    uint32_t sum[NCH] = {0};
+    for (uint32_t i = 0; i < NSMP; i++) {
+        for (uint32_t c = 0; c < NCH; c++) {
+            sum[c] += adc_buf[i * NCH + c];
+        }
     }
-    HAL_ADC_Start(&hadc1);
-    HAL_ADC_PollForConversion(&hadc1, 10);
-    uint16_t v = (uint16_t)HAL_ADC_GetValue(&hadc1);
-    HAL_ADC_Stop(&hadc1);
-    return v;
+    for (uint32_t c = 0; c < NCH; c++) {
+        avg[c] = sum[c] / NSMP;
+    }
 }
 
 /* T = (1.43V - V) / 4.3mV + 25  (0.1C 단위) */
@@ -365,6 +373,18 @@ static int32_t chip_temp(uint32_t raw)
 {
     int32_t mv = (int32_t)(raw * 3300UL / 4095UL);
     return ((1430 - mv) * 100) / 43 + 250;
+}
+
+void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef *hadc)
+{
+    (void)hadc;
+    HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_0);
+}
+
+void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
+{
+    (void)hadc;
+    HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_0);
 }
 /* USER CODE END 4 */
 
