@@ -705,10 +705,6 @@ static void show(void)
 {
     int32_t ra = (rise < 0) ? -rise : rise;
     char sg = (rise < 0) ? '-' : '+';
-    int32_t m = temp_x10;
-    if (m < 0)    { m = 0; }
-    if (m > 1000) { m = 1000; }
-    int32_t mon_mv = m * 33 / 10;      /* PA9 RC 노드 예상 전압 */
 
     if (mode == MODE_AD2) {
         uart_print("[AD2 INPUT] Vin=%ld.%03ldV ADC0=%lu T=%ld.%ldC RISE=%c%ld.%ldC",
@@ -722,9 +718,8 @@ static void show(void)
                    T_INT(temp_x10), T_DEC(temp_x10), (unsigned long)raw_val, b,
                    sg, T_INT(ra), T_DEC(ra));
     }
-    uart_print(" FAN=%s DUTY=%lu%% LD2=%lums MONV=%ld.%03ldV\r\n",
-               fan_on ? "ON " : "OFF", (unsigned long)duty, (unsigned long)blink_ms,
-               (long)(mon_mv / 1000), (long)(mon_mv % 1000));
+    uart_print(" FAN=%s DUTY=%lu%% LD2=%lums\r\n",
+               fan_on ? "ON " : "OFF", (unsigned long)duty, (unsigned long)blink_ms);
 }
 
 void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef *hadc)
