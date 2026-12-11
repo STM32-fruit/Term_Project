@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>온도 냉각 제어기 동작 원리와 계산식 (실보드)</title>
+<style>
+/* 구성: 문제 → 블록 구조 → 핀·클럭·타이머 → 직접 만져 보기 → 계산식 → 동작 경로 → 코드 읽기 → 실측 → 트러블슈팅 → 정리.
+   입력/출력 색은 전 구간 고정: PA0(IN0)=파랑, 내부 센서(IN16)=보라, PA8 제어 PWM=주황, PA9 온도 PWM=청록. */
+:root{
+  --bg:#F2F5F7; --surface:#FFFFFF; --surface2:#E7ECF0; --fg:#14222C; --muted:#52636F; --line:#CBD5DC;
+  --c0:#1D4ED8; --c0-soft:#DCE6FB; --c1:#C2410C; --c1-soft:#FDE6DA; --c2:#0F766E; --c2-soft:#D5F0EC; --c3:#7E22CE; --c3-soft:#EEDFFB;
+  --code-bg:#0F1B24; --code-fg:#D7E3EA; --code-cmt:#7F95A3; --code-kw:#8CC7F5; --code-hl:#F3B27A;
+  --warn:#9A3412; --warn-bg:#FFF1E6; --ok:#166534; --ok-bg:#E4F5EA;
+  --font-body:"Noto Sans KR","Malgun Gothic",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,Consolas,"Courier New",monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0E171E; --surface:#16232C; --surface2:#1E2F3A; --fg:#E4ECF1; --muted:#9BB0BC; --line:#2F4350;
+  --c0:#7AA2F7; --c0-soft:#1A2A4A; --c1:#FB923C; --c1-soft:#3A2416; --c2:#2DD4BF; --c2-soft:#10332F; --c3:#C79BF5; --c3-soft:#2E1F44;
+  --warn:#FDBA74; --warn-bg:#3A2416; --ok:#86EFAC; --ok-bg:#12301D; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0E171E; --surface:#16232C; --surface2:#1E2F3A; --fg:#E4ECF1; --muted:#9BB0BC; --line:#2F4350;
+  --c0:#7AA2F7; --c0-soft:#1A2A4A; --c1:#FB923C; --c1-soft:#3A2416; --c2:#2DD4BF; --c2-soft:#10332F; --c3:#C79BF5; --c3-soft:#2E1F44;
+  --warn:#FDBA74; --warn-bg:#3A2416; --ok:#86EFAC; --ok-bg:#12301D; color-scheme:dark}
+
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:var(--font-body);font-size:16px;line-height:1.75;margin:0;
+  padding-block:0 64px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:860px;margin:0 auto}
+header{padding-block:40px 8px}
+.kicker{font-family:var(--font-mono);font-size:13px;letter-spacing:.06em;color:var(--muted);text-transform:uppercase}
+h1{font-size:clamp(28px,5vw,40px);line-height:1.25;margin:8px 0 12px;text-wrap:balance;font-weight:700}
+.lead{color:var(--muted);margin:0;max-width:62ch}
+nav.toc{display:flex;flex-wrap:wrap;gap:8px;margin:24px 0 0;padding:0;list-style:none}
+nav.toc a{display:block;padding:6px 12px;border:1px solid var(--line);border-radius:6px;color:var(--fg);text-decoration:none;font-size:14px;background:var(--surface)}
+nav.toc a:hover,nav.toc a:focus-visible{border-color:var(--c0);outline:2px solid var(--c0);outline-offset:1px}
+section{margin-top:56px}
+h2{font-size:24px;line-height:1.35;margin:0 0 12px;text-wrap:balance;font-weight:700}
+h3{font-size:18px;margin:28px 0 8px;font-weight:700}
+p{margin:0 0 14px;max-width:68ch}
+ul,ol{margin:0 0 14px;padding-left:22px;max-width:68ch}
+li{margin-bottom:4px}
+code{font-family:var(--font-mono);font-size:.9em;background:var(--surface2);padding:1px 6px;border-radius:4px}
+.k0{color:var(--c0);font-weight:700} .k1{color:var(--c1);font-weight:700} .k2{color:var(--c2);font-weight:700} .k3{color:var(--c3);font-weight:700}
+.box{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:16px 18px;margin:16px 0}
+.box.warn{background:var(--warn-bg);border-color:var(--warn)} .box.ok{background:var(--ok-bg);border-color:var(--ok)}
+.box > :last-child{margin-bottom:0}
+.label{font-family:var(--font-mono);font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+.tablewrap{overflow-x:auto;margin:14px 0}
+table{border-collapse:collapse;width:100%;font-size:15px;background:var(--surface)}
+th,td{border:1px solid var(--line);padding:8px 12px;text-align:left;vertical-align:top}
+th{background:var(--surface2);font-weight:700;white-space:nowrap}
+td.m,th.m{font-family:var(--font-mono);font-size:13.5px}
+td.n{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.formula{font-family:var(--font-mono);font-size:14px;background:var(--surface2);border-left:4px solid var(--c0);padding:10px 14px;border-radius:0 6px 6px 0;margin:10px 0;overflow-x:auto;white-space:pre}
+
+/* block diagram */
+.diag{max-width:760px;margin:18px auto}
+.diag svg{display:block;width:100%;height:auto}
+#blk .bx{fill:var(--surface);stroke:var(--line);stroke-width:1.5}
+#blk .bx.hot{stroke:var(--warn);stroke-width:2.5;fill:var(--warn-bg)}
+#blk .t{font-family:var(--font-body);font-size:13px;fill:var(--fg)}
+#blk .s{font-family:var(--font-mono);font-size:11px;fill:var(--muted)}
+#blk .w{stroke:var(--muted);stroke-width:1.6;fill:none}
+#blk .w0{stroke:var(--c0)} #blk .w1{stroke:var(--c1)} #blk .w2{stroke:var(--c2)} #blk .w3{stroke:var(--c3)}
+#blk .d0{fill:var(--c0)} #blk .d1{fill:var(--c1)} #blk .d2{fill:var(--c2)} #blk .d3{fill:var(--c3)}
+#blk .ah{fill:var(--muted)}
+
+/* flow */
+.flow{list-style:none;padding:0;margin:16px 0;display:grid;gap:0;max-width:none}
+.flow li{display:grid;grid-template-columns:34px 1fr;gap:12px;margin:0;padding:0 0 14px;position:relative}
+.flow li:not(:last-child)::before{content:"";position:absolute;left:16px;top:34px;bottom:0;width:2px;background:var(--line)}
+.flow .n{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-family:var(--font-mono);font-size:14px;font-weight:600;background:var(--surface2);border:2px solid var(--line)}
+.flow li.hw .n{border-color:var(--c3);color:var(--c3)} .flow li.sw .n{border-color:var(--c0);color:var(--c0)}
+.flow .tx{padding-top:3px;max-width:68ch}
+.tag{display:inline-block;font-family:var(--font-mono);font-size:11px;padding:0 6px;border-radius:4px;margin-right:6px;vertical-align:1px}
+.tag.hw{background:var(--c3-soft);color:var(--c3)} .tag.sw{background:var(--c0-soft);color:var(--c0)}
+
+/* code */
+pre{background:var(--code-bg);color:var(--code-fg);border-radius:8px;padding:14px 16px;overflow-x:auto;font-family:var(--font-mono);font-size:13px;line-height:1.6;margin:14px 0}
+pre .c{color:var(--code-cmt)} pre .k{color:var(--code-kw)} pre .h{color:var(--code-hl)}
+
+/* playground */
+.play{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:18px;margin:16px 0}
+.row{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;margin-bottom:12px}
+.row label{font-size:14px;color:var(--muted)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;background:var(--surface);color:var(--fg);padding:6px 14px;font:inherit;font-size:14px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--c0);color:#fff}
+.seg button:focus-visible,.btn:focus-visible,input[type=range]:focus-visible{outline:2px solid var(--c0);outline-offset:2px}
+.btn{border:1px solid var(--line);background:var(--surface2);color:var(--fg);padding:6px 12px;border-radius:6px;font:inherit;font-size:14px;cursor:pointer}
+input[type=range]{width:100%;accent-color:var(--c0);min-height:28px}
+[hidden]{display:none!important}
+.sl{display:grid;grid-template-columns:1fr;gap:2px;margin:6px 0 14px}
+.sl .v{font-family:var(--font-mono);font-size:14px;color:var(--c0);font-weight:600}
+.out{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:6px}
+.cell{border:1px solid var(--line);border-radius:6px;padding:8px 10px;background:var(--bg)}
+.cell .k{font-size:12px;color:var(--muted);font-family:var(--font-mono)}
+.cell .val{font-family:var(--font-mono);font-size:18px;font-weight:600}
+.cell.a{border-color:var(--c1)} .cell.b{border-color:var(--c2)}
+.state{display:inline-block;padding:0 10px;border-radius:12px;font-family:var(--font-mono);font-size:14px;font-weight:600}
+.state.on{background:var(--ok-bg);color:var(--ok)} .state.off{background:var(--surface2);color:var(--muted)}
+.led{width:18px;height:18px;border-radius:50%;background:#2c3a33;border:2px solid var(--line);display:inline-block;vertical-align:middle;margin-left:8px}
+@keyframes blink{0%,49%{background:#22c55e;box-shadow:0 0 8px #22c55e}50%,100%{background:#2c3a33;box-shadow:none}}
+.led.run{animation:blink var(--per,1s) steps(1,end) infinite}
+@media (prefers-reduced-motion: reduce){.led.run{animation:none;background:#22c55e}}
+.chart svg{width:100%;height:auto;display:block}
+.chart .ax{stroke:var(--muted);stroke-width:1}
+.chart .gr{stroke:var(--line);stroke-width:1}
+.chart .ln{fill:none;stroke:var(--c1);stroke-width:2.5}
+.chart .tx{font-family:var(--font-mono);font-size:11px;fill:var(--muted)}
+.chart .pt{fill:var(--c0);stroke:var(--surface);stroke-width:2}
+.chart .hy{stroke:var(--warn);stroke-width:1.5;stroke-dasharray:4 3}
+
+details{border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:10px 16px;margin:10px 0}
+summary{cursor:pointer;font-weight:600}
+summary:focus-visible{outline:2px solid var(--c0);outline-offset:2px}
+.q{margin:20px 0}
+.foot{margin-top:56px;color:var(--muted);font-size:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="kicker">STM32 Nucleo-F103RB · 임베디드시스템 텀프로젝트 · 동작 원리와 계산식 요약 (실보드 기준)</div>
+  <h1>온도 냉각 제어기: 입력 전압이 PWM과 LED 주기로 바뀌는 과정</h1>
+  <p class="lead">이 프로젝트는 온도 상승분을 읽어 팬 대신 제어 신호(PA8 PWM)와 LD2 점멸 주기로 보여 주고, 같은 온도를 PA9 PWM 듀티로 내보내며, UART로 상태를 출력한다. 아래는 실보드(Nucleo-F103RB) 최종 코드를 기준으로 샘플링, 계산식, 히스테리시스, 출력 매핑, IWDG 시험까지 한 번에 정리한 요약이다.</p>
+  <nav class="toc" aria-label="목차">
+    <a href="#s1">1. 문제와 목표</a><a href="#s2">2. 블록 구조</a><a href="#s3">3. 핀·클럭·타이머</a><a href="#s4">4. 직접 만져 보기</a><a href="#s5">5. 계산식 요약</a><a href="#s6">6. 동작 경로</a><a href="#s7">7. 코드 읽기</a><a href="#s8">8. 실측 결과</a><a href="#s9">9. 트러블슈팅</a><a href="#s10">10. 정리</a>
+  </nav>
+</header>
+
+<section id="s1">
+<h2>1. 문제: 온도 상승분을 읽어 냉각 동작을 정한다</h2>
+<p>절대 온도가 아니라 <b>기준 대비 상승분(RISE)</b>으로 동작을 정한다. 입력은 두 가지 모드 중 하나이다. 기준값은 모드에 따라 정해진다.</p>
+<div class="tablewrap"><table>
+<tr><th>모드</th><th>입력</th><th>온도 환산</th><th>기준(BASE)</th></tr>
+<tr><td><b>센서 모드</b> (시작 모드)</td><td><span class="k3">내부 온도 센서 IN16</span></td><td class="m">ADC → mV → 칩 온도 공식</td><td>모드 진입 1.5 s 뒤의 온도</td></tr>
+<tr><td><b>AD2 모드</b></td><td><span class="k0">PA0 (IN0)</span> ← AD2 W1, 0~3.3 V</td><td class="m">0~3.3 V ↔ 0~100 °C</td><td>고정 30.0 °C</td></tr>
+</table></div>
+<p>학습 목표는 다음과 같다.</p>
+<ul>
+  <li>TIM3 TRGO → ADC1(2채널 스캔) → DMA(원형) → 평균 → 제어 로직으로 이어지는 <b>1 kHz 샘플링 구조</b>를 설명한다.</li>
+  <li>ADC 값 → 전압 → 온도 → 상승분으로 이어지는 <b>정수 연산 환산식</b>을 따라 계산한다.</li>
+  <li>ON ≥ +2.0 °C, OFF ≤ +1.0 °C 히스테리시스와 +10 °C 최대 구간의 <b>듀티 20→100 %, LD2 주기 1000→100 ms</b> 매핑을 계산한다.</li>
+  <li>PA8·PA9 PWM(20 kHz) 비교값, USART2 보드레이트, IWDG 시간을 클럭에서 계산한다.</li>
+</ul>
+<div class="box"><div class="label">버튼과 시험 입력</div>
+<p><b>B1(PC13)</b>을 짧게 누르면(뗄 때) 모드가 바뀌고, 3초 이상 길게 누르면 IWDG 시험(정지)이 실행된다. <b>B2(검은 버튼)</b>는 NRST 리셋이다. <code>PB0</code>은 DMA 반/완료 콜백마다 토글하고 정지 시 High가 되며, <code>PB1</code>은 TIM3 1 ms마다 토글하는 측정용 마커이다. 이 두 핀은 AD2 Logic으로 샘플링과 IWDG를 확인하는 데 쓴다.</p></div>
+</section>
+
+<section id="s2">
+<h2>2. 블록 구조: 타이머가 ADC를 깨우고 DMA가 버퍼를 채운다</h2>
+<p>ADC는 연속 변환이 아니라 <b>TIM3 TRGO(1 kHz)가 변환을 시작</b>시킨다. 한 번 트리거되면 스캔 순서대로 IN0, IN16을 변환하고, DMA가 결과를 <code>adc_buf</code>에 순서대로 쌓는다. 메인 루프는 100 ms마다 이 버퍼를 평균해 제어 계산을 한다.</p>
+<div class="diag" id="blk">
+<svg viewBox="0 0 900 350" role="img" aria-label="PA0와 내부 센서 입력이 ADC1, DMA, 평균, 제어 로직을 거쳐 PA8 PA9 PWM, LD2, UART로 나가는 블록도. TIM3가 ADC를 트리거하고 IWDG는 제어 주기마다 리프레시된다.">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+  <circle class="d0" cx="10" cy="96" r="6"/><text class="t" x="22" y="100">PA0 · IN0 (AD2 W1)</text>
+  <circle class="d3" cx="10" cy="142" r="6"/><text class="t" x="22" y="146">내부 센서 · IN16</text>
+  <path class="w w0" d="M150,96 H168" marker-end="url(#ar)"/><path class="w w3" d="M150,142 H158 V110 H168" marker-end="url(#ar)"/>
+  <rect class="bx" x="170" y="2" width="150" height="42" rx="6"/><text class="t" x="182" y="20">TIM3 1 kHz</text><text class="s" x="182" y="36">PSC 71 · ARR 999</text>
+  <path class="w" d="M245,44 V72" marker-end="url(#ar)"/><text class="s" x="253" y="63">TRGO</text>
+  <rect class="bx hot" x="170" y="74" width="150" height="92" rx="6"/>
+  <text class="t" x="182" y="96">ADC1 (스캔 2채널)</text><text class="s" x="182" y="114">239.5 cyc · 21 µs/ch</text><text class="s" x="182" y="130">ADCCLK 12 MHz</text><text class="s" x="182" y="146">트리거 T3_TRGO</text>
+  <path class="w" d="M320,120 H346" marker-end="url(#ar)"/>
+  <rect class="bx" x="348" y="74" width="150" height="92" rx="6"/>
+  <text class="t" x="360" y="96">DMA1 Ch1</text><text class="s" x="360" y="114">원형 · 반워드</text><text class="s" x="360" y="130">100칸 (2ch × 50)</text><text class="s" x="360" y="146">HT 25ms · TC 50ms</text>
+  <path class="w" d="M498,120 H524" marker-end="url(#ar)"/>
+  <rect class="bx" x="526" y="74" width="150" height="92" rx="6"/>
+  <text class="t" x="538" y="96">평균 + 환산</text><text class="s" x="538" y="114">채널당 50샘플 평균</text><text class="s" x="538" y="130">온도 x10 · RISE</text><text class="s" x="538" y="146">100 ms마다 계산</text>
+  <path class="w" d="M676,120 H702" marker-end="url(#ar)"/>
+  <rect class="bx hot" x="704" y="74" width="180" height="92" rx="6"/>
+  <text class="t" x="716" y="96">제어 로직</text><text class="s" x="716" y="114">히스테리시스</text><text class="s" x="716" y="130">듀티 · LD2 주기</text><text class="s" x="716" y="146">모드 전환 · B1 처리</text>
+  <path class="w" d="M794,166 V190 H102"/>
+  <path class="w w1" d="M102,190 V210" marker-end="url(#ar)"/><path class="w w2" d="M322,190 V210" marker-end="url(#ar)"/><path class="w" d="M542,190 V210" marker-end="url(#ar)"/><path class="w" d="M762,190 V210" marker-end="url(#ar)"/>
+  <rect class="bx" x="0" y="212" width="205" height="52" rx="6"/><text class="t" x="12" y="233">PA8 PWM 제어 듀티</text><text class="s" x="12" y="251">TIM1 CH1 · 20 kHz</text>
+  <rect class="bx" x="220" y="212" width="205" height="52" rx="6"/><text class="t" x="232" y="233">PA9 PWM 온도 모니터</text><text class="s" x="232" y="251">TIM1 CH2 · 듀티 % = T °C</text>
+  <rect class="bx" x="440" y="212" width="205" height="52" rx="6"/><text class="t" x="452" y="233">LD2 (PA5) 점멸</text><text class="s" x="452" y="251">2000 → 1000 → 100 ms</text>
+  <rect class="bx" x="660" y="212" width="225" height="52" rx="6"/><text class="t" x="672" y="233">USART2 (PA2/PA3)</text><text class="s" x="672" y="251">115200 8N1 · PC 터미널</text>
+  <rect class="bx" x="0" y="282" width="440" height="64" rx="6"/>
+  <text class="t" x="12" y="302">측정 마커 (AD2 Logic)</text>
+  <text class="s" x="12" y="320">PB1 : TIM3 1 ms 토글 → 500 Hz</text><text class="s" x="12" y="336">PB0 : DMA HT/TC 토글 → 20 Hz</text>
+  <text class="s" x="232" y="320">PB0 : 정지 시 High (IWDG 시험)</text><text class="s" x="232" y="336">PA0 : AD2 W1 · PA8/PA9 : Scope</text>
+  <rect class="bx" x="460" y="282" width="425" height="64" rx="6"/>
+  <text class="t" x="472" y="302">IWDG ≈ 1 s</text><text class="s" x="472" y="320">리프레시는 100 ms 제어 주기 끝에서만</text><text class="s" x="472" y="336">정지하면 약 1 s 뒤 MCU 리셋</text>
+</svg>
+</div>
+<p>입력 두 개가 동시에 쓰이는 것은 아니다. 두 채널은 항상 같이 변환되어 버퍼에 쌓이지만, 제어 계산은 <b>선택된 모드의 채널만</b> 읽는다.</p>
+</section>
+
+<section id="s3">
+<h2>3. 핀·클럭·타이머: 숫자로 확인하는 설정</h2>
+<h3>핀</h3>
+<div class="tablewrap"><table>
+<tr><th>핀</th><th>기능</th><th>비고</th></tr>
+<tr><td class="m">PA0</td><td><span class="k0">ADC1 IN0</span></td><td>AD2 W1 입력 (0~3.3 V), Morpho CN7에 직접 연결</td></tr>
+<tr><td class="m">PA8</td><td><span class="k1">TIM1 CH1 PWM</span></td><td>제어 듀티 (0 또는 20→100 %)</td></tr>
+<tr><td class="m">PA9</td><td><span class="k2">TIM1 CH2 PWM</span></td><td>온도 모니터 (듀티 % = 온도 °C)</td></tr>
+<tr><td class="m">PA5</td><td>LD2 (GPIO)</td><td>점멸 주기로 팬 속도를 대신 표현</td></tr>
+<tr><td class="m">PA2 / PA3</td><td>USART2 TX / RX</td><td>ST-LINK 가상 COM, 115200 8N1</td></tr>
+<tr><td class="m">PC13</td><td>B1 입력</td><td>짧게 = 모드 전환, 길게(3 s) = IWDG 시험</td></tr>
+<tr><td class="m">PB0 / PB1</td><td>마커 출력</td><td>측정용 토글</td></tr>
+</table></div>
+
+<h3>클럭과 주파수 계산</h3>
+<div class="tablewrap"><table>
+<tr><th>항목</th><th>설정</th><th>계산</th><th>결과</th></tr>
+<tr><td>SYSCLK</td><td class="m">HSE 8 MHz (BYPASS) × 9</td><td class="m">8 × 9</td><td class="n">72 MHz</td></tr>
+<tr><td>APB1 / APB2</td><td class="m">÷2 / ÷1</td><td class="m">72/2, 72/1</td><td class="n">36 / 72 MHz</td></tr>
+<tr><td>ADCCLK</td><td class="m">APB2 ÷ 6</td><td class="m">72 / 6</td><td class="n">12 MHz</td></tr>
+<tr><td>ADC 변환 시간</td><td class="m">239.5 + 12.5 cycle</td><td class="m">252 / 12 MHz</td><td class="n">21 µs / 채널</td></tr>
+<tr><td>스캔 2채널</td><td></td><td class="m">2 × 21 µs</td><td class="n">42 µs &lt; 1 ms</td></tr>
+<tr><td>TIM3 (샘플링)</td><td class="m">PSC 71, ARR 999</td><td class="m">72 MHz / 72 / 1000</td><td class="n">1 kHz</td></tr>
+<tr><td>TIM1 (PWM)</td><td class="m">PSC 0, ARR 3599</td><td class="m">72 MHz / 3600</td><td class="n">20 kHz</td></tr>
+<tr><td>USART2</td><td class="m">BRR 0x0138 (312)</td><td class="m">36 MHz / 312</td><td class="n">115,385 baud (+0.16 %)</td></tr>
+<tr><td>IWDG</td><td class="m">÷32, RLR 1249</td><td class="m">(LSI/32) → 1250 count</td><td class="n">LSI 40 kHz 가정 시 1.0 s</td></tr>
+</table></div>
+<div class="box ok"><div class="label">왜 1 ms에 2채널이 들어가는가</div>
+<p>트리거 간격은 1 ms인데 두 채널의 변환은 42 µs면 끝난다. 변환이 겹치지 않으므로 매 트리거마다 <code>adc_buf</code>에 [IN0, IN16] 한 쌍이 순서대로 쌓인다. 버퍼는 100칸이라 25쌍(25 ms)에서 반 완료(HT), 50쌍(50 ms)에서 완료(TC) 콜백이 오고, PB0은 이때마다 토글해 <b>20 Hz</b> 마커가 된다.</p></div>
+</section>
+
+<section id="s4">
+<h2>4. 직접 만져 보기: 입력을 바꾸면 출력이 어떻게 변하는가</h2>
+<p>실보드 코드의 정수 연산(내림)을 그대로 따라 계산한다. 히스테리시스는 입력의 <b>순서</b>에 따라 상태가 달라지므로 슬라이더를 천천히 움직이며 확인한다.</p>
+<div class="play" id="pg" aria-live="polite">
+  <div class="row">
+    <span class="label" style="margin:0">모드</span>
+    <div class="seg" role="group" aria-label="입력 모드 선택">
+      <button type="button" id="mAd2" aria-pressed="true">AD2 입력 (PA0)</button>
+      <button type="button" id="mSen" aria-pressed="false">센서 모드 (IN16)</button>
+    </div>
+    <button type="button" class="btn" id="bBase" hidden>현재 값을 BASE로 잡기</button>
+  </div>
+  <div class="sl" id="slAd2">
+    <label for="vin">PA0 입력 전압 Vin</label>
+    <input type="range" id="vin" min="0" max="3300" step="1" value="1000">
+    <span class="v" id="vinV"></span>
+  </div>
+  <div class="sl" id="slSen" hidden>
+    <label for="raw16">내부 센서 ADC16 원시값 (25 °C에서 약 1774)</label>
+    <input type="range" id="raw16" min="1500" max="2000" step="1" value="1774">
+    <span class="v" id="raw16V"></span>
+  </div>
+  <div class="out">
+    <div class="cell"><div class="k">ADC 원시값</div><div class="val" id="oRaw"></div></div>
+    <div class="cell"><div class="k">전압 [mV]</div><div class="val" id="oMv"></div></div>
+    <div class="cell"><div class="k">온도 T</div><div class="val" id="oT"></div></div>
+    <div class="cell"><div class="k">기준 BASE</div><div class="val" id="oBase"></div></div>
+    <div class="cell"><div class="k">상승분 RISE</div><div class="val" id="oRise"></div></div>
+    <div class="cell"><div class="k">FAN 상태</div><div class="val"><span class="state off" id="oFan">OFF</span></div></div>
+    <div class="cell a"><div class="k">DUTY (PA8)</div><div class="val" id="oDuty"></div></div>
+    <div class="cell a"><div class="k">TIM1 CCR1</div><div class="val" id="oC1"></div></div>
+    <div class="cell"><div class="k">LD2 주기</div><div class="val"><span id="oBl"></span><span class="led" id="led" aria-hidden="true"></span></div></div>
+    <div class="cell b"><div class="k">PA9 듀티 = T</div><div class="val" id="oPa9"></div></div>
+    <div class="cell b"><div class="k">TIM1 CCR2</div><div class="val" id="oC2"></div></div>
+    <div class="cell b"><div class="k">RC 필터 후 PA9</div><div class="val" id="oRc"></div></div>
+  </div>
+  <div class="chart" style="margin-top:16px">
+    <svg viewBox="0 0 700 250" role="img" aria-label="상승분에 따른 듀티 그래프. 점이 현재 입력 위치를 나타낸다.">
+      <line class="gr" x1="60" y1="200" x2="660" y2="200"/><line class="gr" x1="60" y1="150" x2="660" y2="150"/><line class="gr" x1="60" y1="100" x2="660" y2="100"/><line class="gr" x1="60" y1="50" x2="660" y2="50"/>
+      <line class="ax" x1="60" y1="20" x2="60" y2="200"/><line class="ax" x1="60" y1="200" x2="660" y2="200"/>
+      <text class="tx" x="14" y="204">0 %</text><text class="tx" x="8" y="154">25 %</text><text class="tx" x="8" y="104">50 %</text><text class="tx" x="8" y="54">75 %</text><text class="tx" x="8" y="24">100 %</text>
+      <line class="hy" x1="110" y1="20" x2="110" y2="200"/><text class="tx" x="114" y="34">OFF ≤ +1.0</text>
+      <line class="hy" x1="160" y1="20" x2="160" y2="200"/><text class="tx" x="164" y="66">ON ≥ +2.0</text>
+      <polyline class="ln" points="60,200 160,200 160,164 560,20 660,20" id="cv"/>
+      <circle class="pt" r="7" id="pt" cx="60" cy="200"/>
+      <text class="tx" x="56" y="222">0</text><text class="tx" x="104" y="222">+1</text><text class="tx" x="154" y="222">+2</text><text class="tx" x="554" y="222">+10</text><text class="tx" x="600" y="238">RISE [°C]</text>
+    </svg>
+  </div>
+  <p class="label" style="margin-top:8px">주황 선 = 켜질 때의 듀티 곡선. +1~+2 °C 사이는 이전 상태(히스테리시스)에 따라 0 % 또는 곡선 위에 있다. 점은 현재 입력 위치.</p>
+</div>
+</section>
+
+<section id="s5">
+<h2>5. 계산식 요약</h2>
+<p>아래 식은 모두 코드의 정수 연산(내림)과 같다. 온도는 <b>0.1 °C 단위 정수(<code>temp_x10</code>)</b>로 다룬다.</p>
+
+<h3>5.1 평균과 전압</h3>
+<div class="formula">avg[c] = ( Σ adc_buf[i·2 + c] ) / 50        (i = 0…49, 채널당 50샘플 = 50 ms)
+mV     = raw × 3300 / 4095                  (VDDA = 3.3 V 가정, 1 LSB = 0.806 mV)</div>
+
+<h3>5.2 온도 환산</h3>
+<div class="formula"><span class="k0">AD2 모드 :</span> temp_x10 = raw × 1000 / 4095       (0~3.3 V ↔ 0~100.0 °C)
+            RISE      = temp_x10 − 300           (기준 30.0 °C 고정)
+
+<span class="k3">센서 모드:</span> mV   = raw × 3300 / 4095
+            temp_x10 = (1430 − mV) × 100 / 43 + 250     (V25 = 1.43 V, 4.3 mV/°C)
+            BASE     = 모드 진입 1.5 s 뒤의 temp_x10
+            RISE     = temp_x10 − BASE</div>
+<p>AD2 모드의 해상도는 100 °C ÷ 4095 ≈ 0.024 °C/LSB이고, 센서 모드는 0.806 mV ÷ 4.3 mV/°C ≈ 0.19 °C/LSB이다. 그래서 센서 모드는 평균을 쓰더라도 값이 계단처럼 움직인다.</p>
+
+<h3>5.3 히스테리시스</h3>
+<div class="formula">RISE ≥ +20 (= +2.0 °C)  이고 정지 상태  →  FAN ON
+RISE ≤ +10 (= +1.0 °C)  이고 동작 상태  →  FAN OFF
+그 사이(+1.0 ~ +2.0 °C) 에서는 이전 상태 유지</div>
+
+<h3>5.4 듀티와 LD2 주기 (FAN ON일 때)</h3>
+<div class="formula">r     = clamp(RISE, 20, 100)                   (0.1 °C 단위)
+span  = 100 − 20 = 80
+duty  = 20 + (100 − 20) × (r − 20) / span      →  20 … 100 %
+blink = 1000 − (1000 − 100) × (r − 20) / span  →  1000 … 100 ms
+FAN OFF:  duty = 0 %,  blink = 2000 ms</div>
+<p>이 선형식에서 <code>duty = r</code>이 되어 <b>듀티 %는 상승분 °C의 10배</b>와 같다(예: +5.0 °C → 50 %). LD2는 주기의 절반마다 토글하므로 점멸 주기가 <code>blink</code> ms이다.</p>
+<div class="tablewrap"><table>
+<tr><th>RISE [°C]</th><th class="n">듀티 [%]</th><th class="n">LD2 주기 [ms]</th><th class="n">CCR1 (= 듀티 × 36)</th></tr>
+<tr><td class="m">+2.0 (ON 시작)</td><td class="n">20</td><td class="n">1000</td><td class="n">720</td></tr>
+<tr><td class="m">+3.0</td><td class="n">30</td><td class="n">888</td><td class="n">1080</td></tr>
+<tr><td class="m">+5.0</td><td class="n">50</td><td class="n">663</td><td class="n">1800</td></tr>
+<tr><td class="m">+8.0</td><td class="n">80</td><td class="n">325</td><td class="n">2880</td></tr>
+<tr><td class="m">+10.0 이상</td><td class="n">100</td><td class="n">100</td><td class="n">3600</td></tr>
+</table></div>
+
+<h3>5.5 PWM 비교값</h3>
+<div class="formula">PWM 주파수 = 72 MHz / (ARR + 1) = 72 MHz / 3600 = 20 kHz
+CCR1 (PA8) = duty% × (3600 / 100) = duty × 36
+CCR2 (PA9) = temp_x10 × 3600 / 1000          (0 ~ 1000 으로 제한 → 듀티 % = T °C)
+RC 필터 후 PA9 전압 ≈ 3.3 V × T/100 = 0.033 V/°C</div>
+
+<h3>5.6 AD2 모드 환산 예</h3>
+<div class="tablewrap"><table>
+<tr><th>Vin [V]</th><th class="n">raw</th><th class="n">T [°C]</th><th class="n">RISE [°C]</th><th>동작</th></tr>
+<tr><td class="m">1.000</td><td class="n">1241</td><td class="n">30.3</td><td class="n">+0.3</td><td>정지 (OFF 구간)</td></tr>
+<tr><td class="m">1.059</td><td class="n">1314</td><td class="n">32.0</td><td class="n">+2.0</td><td>ON 시작 (듀티 20 %)</td></tr>
+<tr><td class="m">1.100</td><td class="n">1365</td><td class="n">33.3</td><td class="n">+3.3</td><td>듀티 33 %</td></tr>
+<tr><td class="m">1.300</td><td class="n">1613</td><td class="n">39.3</td><td class="n">+9.3</td><td>듀티 93 %</td></tr>
+<tr><td class="m">1.400</td><td class="n">1737</td><td class="n">42.4</td><td class="n">+12.4</td><td>최대 (듀티 100 %, 100 ms)</td></tr>
+</table></div>
+</section>
+
+<section id="s6">
+<h2>6. 동작 경로: 부팅부터 한 사이클까지</h2>
+<ol class="flow">
+  <li class="sw"><span class="n">1</span><div class="tx"><span class="tag sw">SW</span><b>부팅</b>: <code>boot_cause()</code>가 리셋 플래그(IWDG / POR / PIN)를 읽어 <code>=== BOOT: … ===</code>를 출력하고 플래그를 지운다. 센서 모드로 시작한다.</div></li>
+  <li class="sw"><span class="n">2</span><div class="tx"><span class="tag sw">SW</span><b>PWM·ADC 시작</b>: TIM1 CH1/CH2 PWM 시작 후 듀티 0, ADC 교정, <code>HAL_ADC_Start_DMA()</code>, <code>HAL_TIM_Base_Start_IT(&amp;htim3)</code>. IWDG는 이미 켜져 있어 이 시점부터 약 1 s 안에 리프레시가 필요하다.</div></li>
+  <li class="hw"><span class="n">3</span><div class="tx"><span class="tag hw">HW</span><b>1 ms마다</b>: TIM3 업데이트 → TRGO → ADC1이 IN0, IN16 두 채널을 변환 → DMA가 <code>adc_buf</code>에 저장(원형). 이 사이 인터럽트(PB1 토글)와 DMA 콜백(PB0 토글)이 마커를 만든다.</div></li>
+  <li class="sw"><span class="n">4</span><div class="tx"><span class="tag sw">SW</span><b>메인 루프 (자유 실행)</b>: <code>HAL_GetTick()</code>을 읽고 버튼 상태를 처리한다. 30 ms 디바운스 후 뗄 때 짧게 누름이면 모드 전환, 3 s 이상이면 <code>freeze()</code>.</div></li>
+  <li class="sw"><span class="n">5</span><div class="tx"><span class="tag sw">SW</span><b>100 ms 제어 주기</b>: ① <code>update_input()</code> (평균 → 온도 → RISE) ② <code>fan_update()</code> (히스테리시스, 듀티, LD2 주기, CCR1 갱신) ③ <code>set_mon()</code> (CCR2 갱신) ④ <code>HAL_IWDG_Refresh()</code>.</div></li>
+  <li class="sw"><span class="n">6</span><div class="tx"><span class="tag sw">SW</span><b>LD2·출력</b>: <code>blink/2</code> ms마다 LD2 토글, AD2 모드는 200 ms, 센서 모드는 500 ms마다 한 줄을 UART로 출력한다.</div></li>
+  <li class="hw"><span class="n">7</span><div class="tx"><span class="tag hw">HW</span><b>IWDG 시험</b>: <code>freeze()</code>가 메시지를 출력하고 인터럽트를 끈 뒤 PB0을 High로 두고 무한 루프에 들어간다. 리프레시가 끊기므로 약 1 s 뒤 IWDG가 MCU를 리셋하고, 다시 1번으로 돌아가 <code>IWDG RESET</code>이 출력된다.</div></li>
+</ol>
+<div class="box"><div class="label">리프레시 위치가 중요한 이유</div>
+<p><code>HAL_IWDG_Refresh()</code>는 제어 주기 블록 안쪽(맨 끝)에 있다. 메인 루프가 어딘가에서 멈추면 제어 주기가 더 이상 돌지 않아 리프레시도 끊긴다. 루프 맨 위에 두면 제어가 멈춰도 리셋이 걸리지 않을 수 있다.</p></div>
+</section>
+
+<section id="s7">
+<h2>7. 코드 읽기: 핵심 함수</h2>
+<h3>7.1 입력 선택과 환산</h3>
+<pre><span class="c">/* 선택된 입력 채널만 읽는다. 선택되지 않은 채널 값은 쓰지 않는다. */</span>
+<span class="k">static void</span> update_input(uint32_t now)
+{
+    uint32_t avg[NCH];
+    adc_avg(avg);                                   <span class="c">/* 채널당 50샘플 평균 */</span>
+    <span class="k">if</span> (mode == MODE_AD2) {
+        raw_val  = avg[CH_IN0];
+        temp_x10 = ad2_temp(raw_val);               <span class="c">/* raw*1000/4095 */</span>
+        vin_mv   = raw_val * 3300 / 4095;
+        base_ok  = 1;
+        rise     = temp_x10 - <span class="h">AD2_REF</span>;                <span class="c">/* 기준 30.0 C */</span>
+    } <span class="k">else</span> {
+        raw_val  = avg[CH_CHIP];
+        temp_x10 = chip_temp(raw_val);
+        <span class="k">if</span> (!base_ok &amp;&amp; (now - mode_t0) &gt;= <span class="h">BASE_DELAY</span>) { base_t = temp_x10; base_ok = 1; }
+        rise = base_ok ? (temp_x10 - base_t) : 0;
+    }
+}</pre>
+<h3>7.2 히스테리시스와 매핑</h3>
+<pre><span class="k">static void</span> fan_update(<span class="k">void</span>)
+{
+    <span class="k">if</span> (!fan_on &amp;&amp; rise &gt;= <span class="h">RISE_ON</span>)  { fan_on = 1; }    <span class="c">/* +2.0 C 이상 */</span>
+    <span class="k">if</span> ( fan_on &amp;&amp; rise &lt;= <span class="h">RISE_OFF</span>) { fan_on = 0; }    <span class="c">/* +1.0 C 이하 */</span>
+
+    <span class="k">if</span> (fan_on) {
+        int32_t r = clamp(rise, RISE_ON, RISE_FULL);
+        int32_t span = RISE_FULL - RISE_ON;
+        blink_ms = PERIOD_SLOW - ((PERIOD_SLOW - PERIOD_FAST) * (r - RISE_ON)) / span;
+        duty     = DUTY_MIN + ((100 - DUTY_MIN) * (r - RISE_ON)) / span;
+    } <span class="k">else</span> { blink_ms = PERIOD_IDLE; duty = 0; }
+    set_duty(duty);                                 <span class="c">/* CCR1 = duty * (3600/100) */</span>
+}</pre>
+<h3>7.3 모드 전환과 IWDG 시험</h3>
+<pre><span class="k">static void</span> switch_mode(uint8_t m, uint32_t now)
+{
+    mode = m; mode_t0 = now; base_ok = 0; base_t = 0; rise = 0; fan_on = 0;
+    uart_print(<span class="h">"MODE -&gt; %s\r\n"</span>, (m == MODE_AD2) ? <span class="h">"AD2 INPUT"</span> : <span class="h">"TEMP SENSOR"</span>);
+}
+
+<span class="k">static void</span> freeze(<span class="k">void</span>)
+{
+    uart_print(<span class="h">"FREEZE! waiting IWDG...\r\n"</span>);
+    __disable_irq();                                <span class="c">/* 인터럽트도 멈춘다 */</span>
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_SET);   <span class="c">/* AD2 Logic 측정 시작 표시 */</span>
+    <span class="k">while</span> (1) { }                                 <span class="c">/* 리프레시 없음 → 약 1초 뒤 리셋 */</span>
+}</pre>
+<p>모드를 바꿀 때마다 <code>fan_on</code>, <code>rise</code>, BASE를 모두 초기화한다. 센서 모드는 바뀐 뒤 1.5 s 동안 <code>BASE=wait</code>이고 그 사이 RISE는 0이라 FAN은 켜지지 않는다.</p>
+</section>
+
+<section id="s8">
+<h2>8. 실측 결과와 계산의 일치</h2>
+<p>AD2(WaveForms)로 확인한 값과 계산식을 맞춰 본다.</p>
+<div class="tablewrap"><table>
+<tr><th>항목</th><th>계산값</th><th>측정</th><th>측정 방법</th></tr>
+<tr><td>샘플링 마커 PB1</td><td class="n">500 Hz (1 ms 토글)</td><td class="n">500.00 Hz</td><td>AD2 Logic DIO2</td></tr>
+<tr><td>DMA 마커 PB0</td><td class="n">20 Hz (25 ms 토글)</td><td class="n">20.000 Hz</td><td>AD2 Logic DIO3</td></tr>
+<tr><td>IWDG 리셋 시간</td><td class="n">≈ 1.0 s (LSI 40 kHz 가정)</td><td class="n">0.947 s</td><td>PB0 High 구간, Logic 커서 ΔX</td></tr>
+</table></div>
+<div class="box"><div class="label">IWDG 0.947 s가 계산(1.0 s)과 다른 이유</div>
+<p>LSI는 공칭 40 kHz이지만 개체와 온도에 따라 30~60 kHz로 흩어진다. 0.947 s는 (1250 count × 32) ÷ 0.947 s ≈ 42.2 kHz의 LSI에 해당한다. 허용 범위 안의 편차이고, 동작은 설계 의도(약 1 s 안에 리셋)와 같다.</p></div>
+<p>계산 예로 AD2 모드에서 raw = 1414이면 temp_x10 = 345(34.5 °C), RISE = +4.5 °C, 듀티 45 %, LD2 주기 719 ms이고, 시리얼에는 <code>[AD2 INPUT] Vin=1.139V ADC0=1414 T=34.5C RISE=+4.5C FAN=ON DUTY=45% LD2=719ms</code> 형식으로 찍힌다. 실보드 AD2 모드의 시리얼 기록에서는 입력을 올릴 때 +1.9 °C까지 OFF였다가 +2.5 °C에서 ON(듀티 25 %)이 되었고, 내릴 때는 +1.4 °C에서도 ON을 유지하다가 +0.8 °C에서 OFF가 되었다. 같은 +1.4 °C 근처에서 올릴 때와 내릴 때 상태가 다르므로 히스테리시스가 그대로 보인다.</p>
+</section>
+
+<section id="s9">
+<h2>9. 트러블슈팅</h2>
+<div class="tablewrap"><table>
+<tr><th>증상</th><th>원인</th><th>확인과 조치</th></tr>
+<tr><td>PB0이 20 Hz가 아니라 약 476 Hz로 나온다</td><td>ADC가 연속 변환(<code>ContinuousConvMode</code> ENABLE)으로 돌아 TIM3 트리거와 무관하게 변환했다</td><td>CubeMX에서 연속 변환을 끄고 외부 트리거를 T3_TRGO로 둔다. 재생성 후 <code>MX_ADC1_Init()</code>을 확인</td></tr>
+<tr><td>IWDG 시험인데 리셋되지 않는다</td><td>리프레시가 다른 곳에서 계속 호출되거나 인터럽트에서 호출됨</td><td>리프레시는 제어 주기 블록 한 곳에만 둔다. <code>freeze()</code>에서 <code>__disable_irq()</code></td></tr>
+<tr><td>FAN이 +1.5 °C 부근에서 떨림</td><td>단일 문턱이면 노이즈 때문에 ON/OFF가 반복됨</td><td>ON +2.0, OFF +1.0 히스테리시스와 50샘플 평균</td></tr>
+</table></div>
+</section>
+
+<section id="s10">
+<h2>10. 정리</h2>
+<div class="box ok"><div class="label">요약</div>
+<ul>
+<li>TIM3 TRGO 1 kHz가 ADC 스캔(IN0, IN16)을 깨우고 DMA 원형 버퍼에 채널당 50샘플을 쌓는다.</li>
+<li>100 ms마다 평균 → 온도(x10) → RISE를 계산하고 모드에 따라 기준을 정한다.</li>
+<li>ON +2.0 °C, OFF +1.0 °C 히스테리시스 뒤 듀티 20→100 %, LD2 1000→100 ms로 선형 매핑한다.</li>
+<li>PA8은 제어 듀티, PA9는 온도 %, 둘 다 20 kHz(72 MHz / 3600)이다.</li>
+<li>리프레시는 제어 주기 끝에서만 호출하므로 정지하면 약 1 s 뒤 IWDG가 리셋한다.</li>
+</ul></div>
+</section>
+<p class="foot">이 문서는 실보드(Nucleo-F103RB) 최종 코드 기준이다. Proteus(C8)는 클럭과 분주 값이 다르고 입력 일부를 시뮬레이션용 이벤트로 대신한다.</p>
+</div>
+
+<script>
+(function(){
+  // 코드의 정수 연산(내림)을 그대로 옮긴 계산기
+  var $=function(id){return document.getElementById(id)};
+  var state={mode:'ad2',fan:false,base:null};
+  var fl=Math.floor, tr=Math.trunc;
+  function calc(){
+    var raw,mv,t,rise,base=null;
+    if(state.mode==='ad2'){
+      var vin=+$('vin').value;                 // mV
+      raw=Math.round(vin*4095/3300);
+      mv=fl(raw*3300/4095);
+      t=fl(raw*1000/4095);
+      base=300; rise=t-300;
+    }else{
+      raw=+$('raw16').value;
+      mv=fl(raw*3300/4095);
+      t=tr(((1430-mv)*100)/43)+250;
+      if(state.base===null){state.base=t;}
+      base=state.base; rise=t-base;
+    }
+    if(!state.fan&&rise>=20)state.fan=true;
+    if(state.fan&&rise<=10)state.fan=false;
+    var duty=0,blink=2000;
+    if(state.fan){
+      var r=Math.min(Math.max(rise,20),100),span=80;
+      blink=1000-fl(900*(r-20)/span);
+      duty=20+fl(80*(r-20)/span);
+    }
+    var t2=Math.min(Math.max(t,0),1000);
+    return {raw:raw,mv:mv,t:t,base:base,rise:rise,duty:duty,blink:blink,c1:duty*36,c2:fl(t2*3600/1000),pa9:fl(t2/10)};
+  }
+  function f1(x10){var s=x10<0?'-':'';x10=Math.abs(x10);return s+fl(x10/10)+'.'+(x10%10)}
+  function sgn(x10){return (x10<0?'-':'+')+f1(Math.abs(x10))}
+  function render(){
+    $('vinV').textContent=(+$('vin').value/1000).toFixed(3)+' V';
+    $('raw16V').textContent='ADC16 = '+$('raw16').value;
+    var o=calc();
+    $('oRaw').textContent=o.raw; $('oMv').textContent=o.mv+' mV';
+    $('oT').textContent=f1(o.t)+' °C'; $('oBase').textContent=f1(o.base)+' °C';
+    $('oRise').textContent=sgn(o.rise)+' °C';
+    var fan=$('oFan'); fan.textContent=state.fan?'ON':'OFF'; fan.className='state '+(state.fan?'on':'off');
+    $('oDuty').textContent=o.duty+' %'; $('oC1').textContent=o.c1;
+    $('oBl').textContent=o.blink+' ms';
+    var led=$('led'); led.style.setProperty('--per',(o.blink/1000)+'s'); led.className='led run';
+    $('oPa9').textContent=f1(Math.min(Math.max(o.t,0),1000))+' %'; $('oC2').textContent=o.c2;
+    $('oRc').textContent=(3.3*Math.min(Math.max(o.t,0),1000)/1000).toFixed(2)+' V';
+    // 그래프 점
+    var rr=Math.min(Math.max(o.rise,0),120);          // 0.1C
+    var x=60+rr*5;
+    var y=200;
+    if(state.fan){y=200-(o.duty/100)*180;}
+    $('pt').setAttribute('cx',x);$('pt').setAttribute('cy',y);
+  }
+  function setMode(m){
+    state.mode=m;state.fan=false;state.base=null;
+    $('mAd2').setAttribute('aria-pressed',m==='ad2');$('mSen').setAttribute('aria-pressed',m==='sen');
+    $('slAd2').hidden=(m!=='ad2');$('slSen').hidden=(m!=='sen');$('bBase').hidden=(m!=='sen');
+    render();
+  }
+  $('mAd2').onclick=function(){setMode('ad2')};
+  $('mSen').onclick=function(){setMode('sen')};
+  $('bBase').onclick=function(){state.base=null;state.fan=false;render()};
+  $('vin').addEventListener('input',render);$('raw16').addEventListener('input',render);
+  render();
+})();
+</script>
+</body></html>
